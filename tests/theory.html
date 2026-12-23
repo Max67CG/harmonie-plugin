@@ -47,6 +47,36 @@ eq('G7', ch([43, 47, 50, 53]), 'G7');
 eq('E5', ch([40, 47, 52]), 'E5');
 eq('Fmaj7', ch([41, 45, 48, 52]), 'Fmaj7');
 
+// Griffe: bekannte Grundgriffe und Regeln für alle Akkorde
+const std = T.STANDARD.guitar[6];
+const grips = (r, t, tun) => T.voicings(tun || std, r, t, 24);
+const show = v => v.frets.map(f => f === null ? 'x' : f).join('');
+[[C, '', 'x32010'], [A, '', 'x02220'], [G, '', '320003'], [E, '', '022100'], [D, '', 'xx0232'], [A, 'm', 'x02210'],
+  [E, 'm', '022000'], [D, 'm', 'xx0231'], [F, '', '133211'], [B, 'm', 'x24432'], [E, '7', '020100']]
+  .forEach(([r, t, want]) => eq('Griff ' + T.noteName(r) + t + ' ' + want, grips(r, t).map(show).includes(want), true));
+const first = (r, t) => show(grips(r, t).find(v => v.best));
+eq('Gezeigt wird zuerst der gängige Griff', [first(C, ''), first(G, ''), first(D, ''), first(A, 'm'), first(F, ''), first(B, 'm'), first(B, ''), first(G, 'm')],
+  ['x32010', '320003', 'xx0232', 'x02210', '133211', 'x24432', 'x24442', '355333']);
+eq('F-Dur hat Barré im ersten Bund', grips(F, '').find(v => show(v) === '133211').barre, { fret: 1, from: 0, to: 5 });
+let wrong = [], empty = [];
+const open = ['Open G', 'Open D', 'DADGAD']; // hier gibt es nicht für jeden Fünfklang einen Griff
+Object.values(T.STANDARD.guitar).concat(T.tunings('guitar', 6).map(t => Object.assign(t.notes, { name: open.includes(t.name) }))).forEach(tun => {
+  for (let r = 0; r < 12; r++) T.CHORD_TYPES.forEach(t => {
+    const all = grips(r, t.id, tun);
+    if (!all.length && !tun.name) empty.push(T.noteName(r) + t.id + ' ' + tun.join());
+    all.forEach(v => {
+      const on = v.frets.map((f, s) => f === null ? null : tun[s] + f).filter(m => m !== null);
+      const fr = v.frets.filter(f => f), tones = T.maskOf(t.steps.map(s => r + s));
+      const ok = Math.min(...on) % 12 === r && on.every(m => tones & (1 << (m % 12)))
+        && (!fr.length || Math.max(...fr) - Math.min(...fr) <= 3) && (v.barre || fr.length <= 4);
+      if (!ok) wrong.push(T.noteName(r) + t.id + ' ' + show(v));
+    });
+  });
+});
+eq('Alle Griffe: Grundton unten, nur Akkordtoene, greifbar', wrong, []);
+eq('Jeder Akkord hat in jeder normalen Stimmung einen Griff', empty, []);
+eq('Akkorde in C-Dur', T.keyChords(0, 'major').map(c => T.noteName(c.root) + c.type), ['C', 'Dm', 'Em', 'F', 'G', 'Am', 'Bdim']);
+
 // Namen
 eq('Deutsch H', T.noteName(11, false, true), 'H');
 eq('Deutsch B', T.noteName(10, true, true), 'B');
