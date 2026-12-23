@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Griffbrett</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <div class="tabs" role="tablist">
+    <button role="tab" data-mode="scale">Scale-Finder</button>
+    <button role="tab" data-mode="harmony">Harmonie-Finder</button>
+  </div>
+  <div class="seg" id="inst" aria-label="Instrument">
+    <button data-inst="bass">Bass</button><button data-inst="guitar">Gitarre</button>
+  </div>
+  <label>Saiten <select id="count"></select></label>
+  <label>Bünde <select id="frets"></select></label>
+  <label class="grow">Stimmung <select id="tuning"></select></label>
+  <div class="seg" aria-label="Eingabe" title="Noten anklicken oder über MIDI einspielen"><button data-input="click">Klicken</button><button data-input="midi">MIDI</button></div>
+  <div class="seg" id="labels" aria-label="Beschriftung">
+    <button data-labels="notes">Noten</button><button data-labels="degrees">Intervalle</button>
+  </div>
+  <label class="check" title="B heißt H, Bb heißt B"><input type="checkbox" id="german"> H statt B</label>
+</header>
+<main>
+  <div class="neckwrap"><svg id="neck" role="group" aria-label="Griffbrett"></svg></div>
+  <section class="picked">
+    <div id="pickedText"></div>
+    <button id="undo">Letzte weg</button>
+    <button id="clear">Alles leeren</button>
+  </section>
+  <section id="panel"></section>
+</main>
+<script src="theory.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
