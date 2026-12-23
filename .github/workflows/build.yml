@@ -1,0 +1,32 @@
+name: VST3 bauen
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Musiklogik testen
+        run: node tests/run.js
+      - name: Konfigurieren
+        run: cmake -S . -B build -A x64
+      - name: Bauen
+        run: cmake --build build --config Release --target Griffbrett validator --parallel
+      - name: VST3-Prüfprogramm von Steinberg
+        shell: pwsh
+        run: |
+          $v = Get-ChildItem build -Recurse -Filter validator.exe | Select-Object -First 1
+          $p = Get-ChildItem build -Recurse -Directory -Filter Griffbrett.vst3 | Select-Object -First 1
+          if (-not $v -or -not $p) { throw 'validator.exe oder Griffbrett.vst3 fehlt' }
+          & $v.FullName $p.FullName
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item $p.FullName dist -Recurse
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Griffbrett-VST3-Windows
+          path: dist
+          if-no-files-found: error
