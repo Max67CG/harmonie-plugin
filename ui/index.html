@@ -11,21 +11,20 @@
   <div class="tabs" role="tablist">
     <button role="tab" data-mode="scale">Scale-Finder</button>
     <button role="tab" data-mode="harmony">Harmonie-Finder</button>
+    <button role="tab" data-mode="chord">Chord-Finder</button>
   </div>
-  <div class="seg" id="inst" aria-label="Instrument">
-    <button data-inst="bass">Bass</button><button data-inst="guitar">Gitarre</button>
-  </div>
-  <label>Saiten <select id="count"></select></label>
-  <label>Bünde <select id="frets"></select></label>
-  <label class="grow">Stimmung <select id="tuning"></select></label>
-  <div class="seg" aria-label="Eingabe" title="Noten anklicken oder über MIDI einspielen"><button data-input="click">Klicken</button><button data-input="midi">MIDI</button></div>
+  <div class="seg grow pick" aria-label="Instrument"><button data-view="bass">Bass</button><button data-view="guitar">Gitarre</button></div>
+  <div class="seg pick" aria-label="Eingabe" title="Noten anklicken oder über MIDI einspielen"><button data-input="click">Klicken</button><button data-input="midi">MIDI</button></div>
   <div class="seg" id="labels" aria-label="Beschriftung">
     <button data-labels="notes">Noten</button><button data-labels="degrees">Intervalle</button>
   </div>
   <label class="check" title="B heißt H, Bb heißt B"><input type="checkbox" id="german"> H statt B</label>
 </header>
 <main>
-  <div class="neckwrap"><svg id="neck" role="group" aria-label="Griffbrett"></svg></div>
+  <div class="neckwrap" id="necks">
+    <div class="neck" data-inst="guitar"><div class="setup"></div><svg role="group" aria-label="Griffbrett Gitarre"></svg></div>
+    <div class="neck" data-inst="bass"><div class="setup"></div><svg role="group" aria-label="Griffbrett Bass"></svg></div>
+  </div>
   <div class="guard">
   <section class="picked">
     <div id="pickedText"></div>

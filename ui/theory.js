@@ -115,6 +115,85 @@
     return null;
   }
 
+  // Akkordtypen im Chord-Finder. id ist zugleich das Kürzel hinter dem Grundton.
+  const CHORD_TYPES = [
+    ['', 'Dur'], ['m', 'Moll'], ['5', 'Power (5)'], ['7'], ['maj7'], ['m7'], ['sus2'], ['sus4'], ['7sus4'],
+    ['add9'], ['m(add9)'], ['6'], ['m6'], ['9'], ['maj9'], ['m9'], ['dim'], ['dim7'], ['m7b5'], ['aug'], ['m(maj7)']
+  ].map(([id, name]) => {
+    const mask = CHORDS.find(c => c.suffix === id).mask;
+    return { id, name: name || id, steps: [...Array(12).keys()].filter(s => mask & (1 << s)), minor: !!(mask & 8) };
+  });
+  const chordType = id => CHORD_TYPES.find(c => c.id === id);
+
+  // Dreiklänge auf den Stufen einer siebentönigen Tonart.
+  function keyChords(rootPc, type) {
+    const p = scalePcs(rootPc, type);
+    return p.map((r, i) => {
+      const mask = maskOf([0, p[(i + 2) % 7] - r, p[(i + 4) % 7] - r]);
+      const c = CHORDS.find(x => x.mask === mask);
+      return c && chordType(c.suffix) && { root: r, type: c.suffix };
+    }).filter(Boolean);
+  }
+
+  /* Greifbare Griffe: Grundton als tiefster Ton, höchstens vier Bünde breit, höchstens
+     vier Finger (Barré zählt als einer), klingende Saiten liegen nebeneinander.
+     Ergebnis nach Lage sortiert: [{ frets: [Bund oder null je Saite], barre, best }]. */
+  function voicings(open, rootPc, typeId, maxFret) {
+    const steps = chordType(typeId).steps, n = open.length;
+    const tones = maskOf(steps.map(s => rootPc + s));
+    // Bei vier und mehr Akkordtönen darf die reine Quinte fehlen.
+    const need = steps.length > 3 ? tones & ~(1 << mod(rootPc + 7, 12)) : tones;
+    const best = new Map();
+
+    function rate(frets, low, from, to) {
+      const used = [];
+      for (let s = from; s <= to; s++) if (frets[s] > 0) used.push(s);
+      if (!used.length ? low !== 1 : Math.min(...used.map(s => frets[s])) !== low) return;
+      let got = 0;
+      for (let s = from; s <= to; s++) got |= 1 << mod(open[s] + frets[s], 12);
+      if (need & ~got) return;
+      let fingers = used.length, barre = null;
+      if (fingers > 4) {
+        const at = used.filter(s => frets[s] === low), a = at[0], b = at[at.length - 1];
+        for (let s = a; s <= b; s++) if (frets[s] === 0) return;
+        fingers = 1 + used.length - at.length;
+        if (fingers > 4) return;
+        barre = { fret: low, from: a, to: b };
+      }
+      const span = used.length ? Math.max(...used.map(s => frets[s])) - low : 0;
+      const power = steps.length === 2;
+      // Nach einer Leersaite wieder deutlich weiter oben greifen ist unbequem und selten der übliche Griff.
+      const jump = used.some((s, k) => k && s - used[k - 1] > 1 && frets[s] > frets[used[k - 1]] + 1);
+      if (jump && span === 3) return;
+      const cost = (n - 1 - to) * (power ? 0.2 : 2) + from * 0.4 + fingers * 0.6 + span * 0.7
+        + (tones & ~got ? 1.5 : 0) + (barre ? 0.5 : 0) + (jump || (used.length > 3 && used[used.length - 1] - used[0] >= used.length) ? 1.5 : 0) + (power ? (to - from) * 0.8 : 0) + low * 0.25 + (n - from < 4 ? 1.5 : 0);
+      const key = low + ':' + from, old = best.get(key);
+      if (!old || cost < old.cost) best.set(key, { cost, low, frets: frets.slice(), barre });
+    }
+    function fill(frets, low, from, s) {
+      const count = s - from;
+      if (count >= Math.min(3, steps.length)) rate(frets, low, from, s - 1);
+      if (s === n) return;
+      const choices = low <= 2 ? [0] : []; // Leersaiten nur in den tiefen Lagen
+      for (let f = low; f <= Math.min(low + 3, maxFret); f++) choices.push(f);
+      for (const f of choices) {
+        const pc = mod(open[s] + f, 12);
+        if (s === from ? pc !== rootPc : !(tones & (1 << pc)) || open[s] + f < open[from] + frets[from]) continue;
+        frets[s] = f;
+        fill(frets, low, from, s + 1);
+        frets[s] = null;
+      }
+    }
+    for (let low = 1; low <= Math.min(12, maxFret); low++) {
+      for (let from = 0; from < n - 1; from++) fill(Array(n).fill(null), low, from, from);
+    }
+    const seen = new Set();
+    return [...best.values()].sort((a, b) => a.cost - b.cost)
+      .filter(v => { const k = v.frets.join(); return !seen.has(k) && seen.add(k); })
+      .slice(0, 12).sort((a, b) => a.low - b.low || a.cost - b.cost)
+      .map((v, i, all) => ({ frets: v.frets, barre: v.barre, best: v.cost === Math.min(...all.map(x => x.cost)) }));
+  }
+
   /* Harmonieton zu einer Note. dir = 1 darüber, -1 darunter.
      In einer Tonart zählen Tonleiterstufen, für fremde Töne die nächstliegende
      Intervallgröße, die in der Tonart landet. */
@@ -161,6 +240,6 @@
 
   root.Theory = {
     SCALES, HARMONIES, STANDARD, byId, mod, noteName, octave, usesFlats, maskOf, scalePcs,
-    findScales, findChord, harmonize, tunings
+    findScales, findChord, harmonize, tunings, CHORD_TYPES, chordType, keyChords, voicings
   };
 })(typeof window === 'undefined' ? globalThis : window);

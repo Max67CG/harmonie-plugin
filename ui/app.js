@@ -11,15 +11,17 @@
 
   // ---------- Zustand ----------
   const defaults = () => ({
-    v: 1, mode: 'scale', inst: 'bass', frets: 24, labels: 'notes', german: false, capture: false,
+    v: 1, mode: 'scale', view: 'bass', labels: 'notes', german: false, capture: false,
+    frets: { bass: 24, guitar: 24 },
     counts: { bass: 4, guitar: 6 },
     tuning: { bass: T.STANDARD.bass[4].slice(), guitar: T.STANDARD.guitar[6].slice() },
-    picks: [],                 // [{s: Saite (0 = tiefste), f: Bund}] in Klick-Reihenfolge
+    picks: [],                 // [{i: Instrument, s: Saite (0 = tiefste), f: Bund}] in Klick-Reihenfolge
     commonOnly: true, rootFilter: null,
     active: null,              // null = automatisch die drei besten, sonst [{key, color}]
     names: {},                 // Tonvorrat -> bevorzugter Name
     key: null,                 // Tonart im Harmonie-Finder, null = automatisch
-    kinds: ['third', 'fourth', 'fifth', 'sixth', 'octave'], dir: 1, whole: false
+    kinds: ['third', 'fourth', 'fifth', 'sixth', 'octave'], dir: 1, whole: false,
+    chord: { root: 0, type: '', grip: null } // grip: gewählter Griff, null = der gängigste
   });
   let st = defaults();
   let held = [];               // gerade klingende MIDI-Noten
@@ -28,9 +30,18 @@
   function load(o) {
     if (!o || o.v !== 1) return;
     const n = Object.assign(defaults(), o);
-    const okInst = i => T.STANDARD[i][n.counts[i]] && n.tuning[i].length === n.counts[i] && n.tuning[i].every(Number.isInteger);
-    if (!T.STANDARD[n.inst] || !FRET_COUNTS.includes(n.frets) || !okInst('bass') || !okInst('guitar')) return;
-    n.picks = n.picks.filter(p => p.s >= 0 && p.s < n.counts[n.inst] && p.f >= 0 && p.f <= n.frets);
+    // Bis Version 0.1 gab es nur ein sichtbares Instrument und eine gemeinsame Bundzahl.
+    if (!o.view && T.STANDARD[o.inst]) {
+      n.view = o.inst;
+      n.picks = n.picks.map(p => ({ i: o.inst, s: p.s, f: p.f }));
+    }
+    if (typeof o.frets === 'number') n.frets = { bass: o.frets, guitar: o.frets };
+    delete n.inst;
+    const okInst = i => T.STANDARD[i][n.counts[i]] && FRET_COUNTS.includes(n.frets[i])
+      && n.tuning[i].length === n.counts[i] && n.tuning[i].every(Number.isInteger);
+    if (!T.STANDARD[n.view] || !okInst('bass') || !okInst('guitar')) return;
+    if (!T.CHORD_TYPES.some(c => c.id === n.chord.type)) n.chord = defaults().chord;
+    n.picks = n.picks.filter(p => T.STANDARD[p.i] && p.s >= 0 && p.s < n.counts[p.i] && p.f >= 0 && p.f <= n.frets[p.i]);
     st = n;
   }
   function save() {
@@ -38,33 +49,42 @@
     else try { localStorage.setItem('griffbrett', JSON.stringify(st)); } catch (e) { /* ohne Speicher weiter */ }
   }
 
-  const tun = () => st.tuning[st.inst];
-  const midiAt = p => tun()[p.s] + p.f;
+  const NAMES = { bass: 'Bass', guitar: 'Gitarre' };
+  const page = () => st.mode === 'chord' ? 'guitar' : st.view; // welcher Hals gerade zu sehen ist
+  const tun = i => st.tuning[i];
+  const midiAt = p => tun(p.i)[p.s] + p.f;
   const picksMidi = () => st.picks.map(midiAt);
-  const same = (a, b) => a.s === b.s && a.f === b.f;
+  const same = (a, b) => a.i === b.i && a.s === b.s && a.f === b.f;
   const pcsOf = midis => [...new Set(midis.map(m => T.mod(m, 12)))];
   const lowestPc = () => st.picks.length ? T.mod(Math.min(...picksMidi()), 12) : null;
 
-  // Handlichste Stelle für eine Tonhöhe: nahe am zuletzt markierten Bund, sonst tief am Hals.
-  function place(midi) {
-    const near = st.picks.length ? st.picks[st.picks.length - 1].f : 3;
+  // Handlichste Stelle für eine Tonhöhe auf einem Instrument, möglichst nahe am Bund near.
+  function place(midi, i, near) {
     let best = null;
-    tun().forEach((open, s) => {
+    tun(i).forEach((open, s) => {
       const f = midi - open;
-      if (f < 0 || f > st.frets) return;
+      if (f < 0 || f > st.frets[i]) return;
       const cost = Math.abs(f - near);
-      if (!best || cost < best.cost) best = { s, f, cost };
+      if (!best || cost < best.cost) best = { i, s, f, cost };
     });
-    return best && { s: best.s, f: best.f };
+    return best && { i, s: best.s, f: best.f };
   }
-  function placeAnyOctave(midi) {
-    for (const o of [0, 12, -12, 24, -24]) { const p = place(midi + o); if (p) return p; }
+  // Liegt der Ton außerhalb des Instruments, dann in der nächsten spielbaren Oktave (shift).
+  function placeAnyOctave(midi, i, near) {
+    for (const shift of [0, 12, -12, 24, -24, 36, -36]) {
+      const p = place(midi + shift, i, near);
+      if (p) return Object.assign(p, { shift });
+    }
     return null;
   }
-  function replacePicks(midis) {
-    st.picks = [];
-    midis.forEach(m => { const p = placeAnyOctave(m); if (p && !st.picks.some(q => same(p, q))) st.picks.push(p); });
+  function addPick(midi, i) {
+    const own = st.picks.filter(p => p.i === i);
+    const p = placeAnyOctave(midi, i, own.length ? own[own.length - 1].f : 3);
+    if (p && !st.picks.some(q => same(p, q))) st.picks.push({ i, s: p.s, f: p.f });
   }
+
+  // Wo eine markierte Note auf Instrument i liegt: die Note selbst oder ihr Gegenstück.
+  const twin = (p, i) => p.i === i ? Object.assign({ shift: 0 }, p) : placeAnyOctave(midiAt(p), i, p.f);
 
   // ---------- Auswertung ----------
   function currentScales() {
@@ -95,6 +115,7 @@
   }
 
   const markKey = (s, f) => s + ':' + f;
+  const pickKey = p => p.i + ':' + p.s + ':' + p.f;
   function addMark(map, s, f, color, label) {
     const k = markKey(s, f);
     const m = map.get(k) || { s, f, colors: [], labels: [], root: false };
@@ -103,12 +124,12 @@
     return m;
   }
 
-  function scaleMarks(active) {
+  function scaleMarks(active, i) {
     const map = new Map();
     active.forEach(a => {
       const n = a.g.shown;
-      tun().forEach((open, s) => {
-        for (let f = 0; f <= st.frets; f++) {
+      tun(i).forEach((open, s) => {
+        for (let f = 0; f <= st.frets[i]; f++) {
           const pc = T.mod(open + f, 12);
           if (!(n.mask & (1 << pc))) continue;
           const m = addMark(map, s, f, SCALE_COLORS[a.color], DEGREE[T.mod(pc - n.root, 12)]);
@@ -118,26 +139,33 @@
     });
     return map;
   }
-  function harmonyMarks(key) {
+  // Stellen auf Instrument i, an denen der Harmonieton target liegt.
+  function targetSpots(target, i) {
+    const spots = [];
+    tun(i).forEach((open, s) => {
+      for (let f = 0; f <= st.frets[i]; f++) {
+        if (st.whole ? T.mod(open + f - target, 12) === 0 : open + f === target) spots.push({ s, f });
+      }
+    });
+    return spots;
+  }
+  function harmonyMarks(key, i) {
     const map = new Map(), links = [];
     st.picks.forEach(p => {
+      const from = twin(p, i);
+      if (!from) return;
       st.kinds.forEach(id => {
         const h = T.HARMONIES.find(x => x.id === id);
-        const target = T.harmonize(midiAt(p), id, st.dir, key.root, key.type);
-        const spots = [];
-        tun().forEach((open, s) => {
-          for (let f = 0; f <= st.frets; f++) {
-            const m = open + f;
-            if (st.whole ? T.mod(m - target, 12) === 0 : m === target) spots.push({ s, f });
-          }
-        });
+        // Auf dem anderen Instrument wandert die Harmonie mit in die Oktave des Gegenstücks.
+        const target = T.harmonize(midiAt(p), id, st.dir, key.root, key.type) + from.shift;
+        const spots = targetSpots(target, i);
         let use = spots;
         if (!st.whole && spots.length) {
-          const dist = q => Math.abs(q.f - p.f);
+          const dist = q => Math.abs(q.f - from.f);
           use = spots.filter(q => dist(q) <= 5);
           if (!use.length) use = [spots.reduce((a, b) => dist(b) < dist(a) ? b : a)];
-          const best = use.reduce((a, b) => dist(b) + Math.abs(b.s - p.s) < dist(a) + Math.abs(a.s - p.s) ? b : a);
-          links.push({ from: p, to: best, color: h.color });
+          const best = use.reduce((a, b) => dist(b) + Math.abs(b.s - from.s) < dist(a) + Math.abs(a.s - from.s) ? b : a);
+          links.push({ key: pickKey(p), from, to: best, color: h.color });
         }
         use.forEach(q => addMark(map, q.s, q.f, h.color, h.label));
       });
@@ -147,13 +175,14 @@
 
   // ---------- Griffbrett zeichnen ----------
   const NUT = 360, END = 1580, TOP = 50;
-  let geo = null;
-  function geometry() {
-    const n = tun().length, gap = n > 6 ? 38 : n > 4 ? 44 : 54;
+  const geo = {};
+  function geometry(i) {
+    const n = tun(i).length, frets = st.frets[i];
+    const gap = n > 6 ? 38 : n > 4 ? 44 : 54;
     const x = [NUT];
-    const real = f => (1 - Math.pow(2, -f / 12)) / (1 - Math.pow(2, -st.frets / 12));
+    const real = f => (1 - Math.pow(2, -f / 12)) / (1 - Math.pow(2, -frets / 12));
     // Halb echte Mensur, halb gleichmäßig: sieht nach Hals aus, hohe Bünde bleiben lesbar.
-    for (let f = 1; f <= st.frets; f++) x.push(NUT + (END - NUT) * (0.5 * real(f) + 0.5 * f / st.frets));
+    for (let f = 1; f <= frets; f++) x.push(NUT + (END - NUT) * (0.5 * real(f) + 0.5 * f / frets));
     const y = s => TOP + gap * (n - 1 - s) + gap / 2;
     return { n, gap, x, y, h: gap * n, cx: f => f === 0 ? NUT - 24 : (x[f - 1] + x[f]) / 2 };
   }
@@ -175,10 +204,15 @@
     return out;
   }
 
-  function drawNeck(marks, links, name, degreeOf) {
-    const g = geo = geometry();
+  const neckOf = i => document.querySelector(`.neck[data-inst="${i}"]`);
+  // grip: Griff aus dem Chord-Finder, dann sind markierte Noten und Klicks ausgeblendet.
+  function drawNeck(i, marks, links, name, degreeOf, grip) {
+    const g = geo[i] = geometry(i), frets = st.frets[i];
+    const picks = grip ? [] : st.picks;
+    const twins = new Map();
+    picks.filter(p => p.i !== i).forEach(p => { const t = twin(p, i); if (t) twins.set(markKey(t.s, t.f), pickKey(p)); });
     const bottom = TOP + g.h, mid = TOP + g.h / 2, H = bottom + 40;
-    const svg = $('neck');
+    const svg = neckOf(i).querySelector('svg');
     svg.setAttribute('viewBox', `0 0 1590 ${H}`);
     // Mechaniken in einer Reihe auf der Seite der tiefen Saite, die Reihe steigt zur Spitze leicht an.
     const step = Math.min(38, 150 / (g.n - 1)), r = Math.min(9, step * 0.38);
@@ -205,56 +239,72 @@
     // Griffbrett
     o += `<rect x="${NUT}" y="${TOP}" width="${END - NUT}" height="${g.h}" fill="url(#wood)"/>
       <path d="M${NUT} ${TOP - 2}H${END}M${NUT} ${bottom + 2}H${END}" stroke="#d9a75c" stroke-width="5"/>`;
-    [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].filter(f => f <= st.frets).forEach(f => {
+    [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].filter(f => f <= frets).forEach(f => {
       const ys = f % 12 === 0 ? [mid - g.gap, mid + g.gap] : [mid];
       ys.forEach(cy => { o += `<circle cx="${g.cx(f)}" cy="${cy}" r="7.5" fill="#b39c74"/>`; });
     });
-    for (let f = 1; f <= st.frets; f++) o += `<rect x="${g.x[f] - 2}" y="${TOP}" width="4" height="${g.h}" fill="#c3c4c0"/>`;
+    for (let f = 1; f <= frets; f++) o += `<rect x="${g.x[f] - 2}" y="${TOP}" width="4" height="${g.h}" fill="#c3c4c0"/>`;
     o += `<rect x="${NUT - 5}" y="${TOP - 1}" width="8" height="${g.h + 2}" rx="1" fill="#f1ead6"/>`;
     for (let s = 0; s < g.n; s++) {
-      const w = (st.inst === 'bass' ? 5.2 : 3.6) - s * (st.inst === 'bass' ? 0.8 : 0.45);
+      const w = (i === 'bass' ? 5.2 : 3.6) - s * (i === 'bass' ? 0.8 : 0.45);
       o += `<path d="M${post(s)} ${postY(s)}L${NUT - 44} ${g.y(s)}H${END}" fill="none" stroke="#a9a79f" stroke-width="${Math.max(1.1, w)}"/>
         <circle cx="${post(s)}" cy="${postY(s)}" r="${r}" fill="url(#chrome)" stroke="#5f6465" stroke-width="1.5"/><circle cx="${post(s)}" cy="${postY(s)}" r="${r * 0.4}" fill="#6d7273"/>`;
     }
-    for (let f = 1; f <= st.frets; f++) {
+    for (let f = 1; f <= frets; f++) {
       const key = [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].includes(f);
       o += `<text x="${g.cx(f)}" y="${bottom + 20}" font-size="${key ? 17 : 14}" font-weight="${key ? 700 : 400}" fill="${key ? '#10201b' : '#2f4a41'}">${f}</text>`;
     }
     // Stimmung pro Saite
     for (let s = 0; s < g.n; s++) {
-      const y = g.y(s), m = tun()[s], label = name(T.mod(m, 12));
+      const y = g.y(s), m = tun(i)[s], label = name(T.mod(m, 12));
       const btn = (x, d, sign, what) => `<g class="peg" data-tune="${s}" data-d="${d}" role="button" aria-label="${label}-Saite ${what}"><title>${what}</title>
         <rect x="${x}" y="${y - 13}" width="26" height="26" rx="3" fill="#f4ecd6" stroke="#3b5a50"/><text x="${x + 13}" y="${y + 1}" font-size="19" fill="#1f1e1b">${sign}</text></g>`;
       o += btn(4, -1, '−', 'Halbton tiefer') + btn(74, 1, '+', 'Halbton höher');
       o += `<text x="52" y="${y + 1}" font-size="18" font-weight="700" fill="#1f1e1b">${label}<tspan font-size="12" font-weight="400" dy="4">${T.octave(m)}</tspan></text>`;
     }
     links.forEach(l => {
-      o += `<path class="link" data-from="${markKey(l.from.s, l.from.f)}" d="M${g.cx(l.from.f)} ${g.y(l.from.s)}L${g.cx(l.to.f)} ${g.y(l.to.s)}" stroke="${l.color}" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round"/>`;
+      o += `<path class="link" data-from="${l.key}" d="M${g.cx(l.from.f)} ${g.y(l.from.s)}L${g.cx(l.to.f)} ${g.y(l.to.s)}" stroke="${l.color}" stroke-width="3" stroke-dasharray="2 5" stroke-linecap="round"/>`;
     });
+    if (grip) {
+      if (grip.barre) o += `<path d="M${g.cx(grip.barre.fret)} ${g.y(grip.barre.from)}V${g.y(grip.barre.to)}" stroke="#f4ecd6" stroke-opacity=".55" stroke-width="22" stroke-linecap="round"/>`;
+      grip.frets.forEach((f, s) => { if (f === null) o += `<path d="M${NUT - 32} ${g.y(s) - 8}l16 16m0 -16l-16 16" stroke="#8f1f12" stroke-width="4" stroke-linecap="round"/>`; });
+    }
     // Noten und Klickflächen
-    for (let s = 0; s < g.n; s++) for (let f = 0; f <= st.frets; f++) {
-      const cx = g.cx(f), cy = g.y(s), pc = T.mod(tun()[s] + f, 12);
-      const m = marks.get(markKey(s, f)), picked = st.picks.some(p => p.s === s && p.f === f);
+    for (let s = 0; s < g.n; s++) for (let f = 0; f <= frets; f++) {
+      const cx = g.cx(f), cy = g.y(s), pc = T.mod(tun(i)[s] + f, 12);
+      const m = marks.get(markKey(s, f)), picked = picks.some(p => p.i === i && p.s === s && p.f === f);
+      const twinOf = twins.get(markKey(s, f)), isTwin = !!twinOf;
       const x0 = f === 0 ? NUT - 44 : g.x[f - 1], x1 = f === 0 ? NUT - 5 : g.x[f];
       const nm = name(pc);
-      o += `<g class="hit" data-s="${s}" data-f="${f}"><title>${nm}${T.octave(tun()[s] + f)}, ${f === 0 ? 'Leersaite' : 'Bund ' + f}</title>
+      o += `<g class="${grip ? 'still' : 'hit'}" data-s="${s}" data-f="${f}"${twinOf ? ` data-twin="${twinOf}"` : ''}><title>${nm}${T.octave(tun(i)[s] + f)}, ${f === 0 ? 'Leersaite' : 'Bund ' + f}</title>
         <rect x="${x0}" y="${cy - g.gap / 2}" width="${x1 - x0}" height="${g.gap}" fill="transparent"/>`;
-      if (m || picked) {
+      if (m || picked || isTwin) {
         const lab = st.labels === 'degrees' ? degreeOf(pc, m, picked) || nm : nm;
+        if (!m && !picked) o += `<circle cx="${cx}" cy="${cy}" r="14" fill="#1b1917"/>`;
         o += dot(cx, cy, 16, m ? m.colors : [], lab, { picked, root: m && m.root });
+        if (isTwin && !picked) o += `<circle cx="${cx}" cy="${cy}" r="18.5" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="7 4.6"/>`;
       } else o += `<g class="ghost"><circle cx="${cx}" cy="${cy}" r="14" fill="#1b1917" stroke="#fff" stroke-width="1.5"/><text x="${cx}" y="${cy + 1}" font-size="13" fill="#fff">${nm}</text></g>`;
       o += '</g>';
     }
-    svg.innerHTML = o + '<g id="live"></g>';
+    svg.innerHTML = o + '<g class="live"></g>';
+  }
+  function showNeck(h, name, degreeOf, grip) {
+    const i = page();
+    Object.keys(NAMES).forEach(k => {
+      neckOf(k).hidden = k !== i;
+      if (k !== i) neckOf(k).querySelector('svg').innerHTML = '';
+    });
+    drawSetup(i, neckOf(i).querySelector('.setup'));
+    drawNeck(i, h.map, h.links, name, degreeOf, grip);
     drawLive();
   }
   function drawLive() {
-    const layer = $('live');
-    if (!layer || !geo) return;
+    const i = page(), layer = neckOf(i).querySelector('.live');
+    if (!layer) return;
     let o = '';
-    tun().forEach((open, s) => held.forEach(m => {
+    tun(i).forEach((open, s) => held.forEach(m => {
       const f = m - open;
-      if (f >= 0 && f <= st.frets) o += `<circle cx="${geo.cx(f)}" cy="${geo.y(s)}" r="19" fill="none" stroke="#fff" stroke-width="4"/>`;
+      if (f >= 0 && f <= st.frets[i]) o += `<circle cx="${geo[i].cx(f)}" cy="${geo[i].y(s)}" r="19" fill="none" stroke="#fff" stroke-width="4"/>`;
     }));
     layer.innerHTML = o;
   }
@@ -264,27 +314,35 @@
   const nameFor = flats => pc => T.noteName(pc, flats, st.german);
   const scaleTitle = n => nameFor(T.usesFlats(n.root, n.type))(n.root) + ' ' + T.byId[n.type].name;
 
+  // Saiten, Bünde und Stimmung stehen direkt über dem jeweiligen Hals.
+  function drawSetup(i, el) {
+    const list = T.tunings(i, tun(i).length);
+    const k = list.findIndex(t => t.notes.join() === tun(i).join());
+    el.innerHTML = `<b>${NAMES[i]}</b>
+      <label>Saiten <select data-set="count">${options(Object.keys(T.STANDARD[i]).map(n => [n, n]), tun(i).length)}</select></label>
+      <label>Bünde <select data-set="frets">${options(FRET_COUNTS.map(n => [n, n]), st.frets[i])}</select></label>
+      <label>Stimmung <select data-set="tuning">${options(list.map((t, n) => [n, t.name]).concat(k < 0 ? [['own', 'Eigene']] : []), k < 0 ? 'own' : k)}</select></label>`;
+  }
+
   function drawBar() {
     document.querySelectorAll('[data-mode]').forEach(b => {
       b.classList.toggle('on', b.dataset.mode === st.mode); b.setAttribute('aria-selected', b.dataset.mode === st.mode);
     });
-    document.querySelectorAll('[data-inst]').forEach(b => b.classList.toggle('on', b.dataset.inst === st.inst));
+    document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === st.view));
     document.querySelectorAll('[data-labels]').forEach(b => b.classList.toggle('on', b.dataset.labels === st.labels));
-    $('count').innerHTML = options(Object.keys(T.STANDARD[st.inst]).map(n => [n, n]), tun().length);
-    const list = T.tunings(st.inst, tun().length);
-    const i = list.findIndex(t => t.notes.join() === tun().join());
-    $('tuning').innerHTML = options(list.map((t, k) => [k, t.name]).concat(i < 0 ? [['own', 'Eigene']] : []), i < 0 ? 'own' : i);
     $('german').checked = st.german;
-    $('frets').innerHTML = options(FRET_COUNTS.map(n => [n, n]), st.frets);
     document.querySelectorAll('[data-input]').forEach(b => b.classList.toggle('on', (b.dataset.input === 'midi') === st.capture));
     $('undo').disabled = $('clear').disabled = !st.picks.length;
+    document.body.classList.toggle('chords', st.mode === 'chord');
   }
   function drawPicked(name) {
     const midis = picksMidi();
     if (!midis.length) { $('pickedText').textContent = 'Noch keine Noten markiert'; return; }
     const c = T.findChord(midis);
     const chord = c ? ` &nbsp; Akkord: <b>${name(c.root)}${c.suffix}${c.bass !== c.root ? '/' + name(c.bass) : ''}</b>` : '';
-    $('pickedText').innerHTML = 'Deine Noten: <b>' + midis.map(m => name(T.mod(m, 12))).join(' ') + '</b>' + chord;
+    const other = st.picks.find(p => p.i !== page());
+    const hint = other ? `<small><i></i>${other.i === 'bass' ? 'auf dem Bass' : 'auf der Gitarre'} markiert</small>` : '';
+    $('pickedText').innerHTML = 'Deine Noten: <b>' + midis.map(m => name(T.mod(m, 12))).join(' ') + '</b>' + chord + hint;
   }
 
   function drawScalePanel(groups, active) {
@@ -325,15 +383,78 @@
     else if (!st.kinds.length) o += '<p class="empty">Wähl oben mindestens eine Harmonie aus.</p>';
     else {
       const kinds = T.HARMONIES.filter(h => st.kinds.includes(h.id));
-      const lo = Math.min(...tun()), hi = Math.max(...tun()) + st.frets;
       o += `<table><thead><tr><th>Du spielst</th>${kinds.map(h => `<th style="--c:${h.color}"><i></i>${h.name}</th>`).join('')}</tr></thead><tbody>`
-        + picksMidi().map((m, i) => `<tr data-from="${markKey(st.picks[i].s, st.picks[i].f)}"><th>${name(T.mod(m, 12))}${T.octave(m)}</th>` + kinds.map(h => {
-          const t = T.harmonize(m, h.id, st.dir, key.root, key.type), off = t < lo || t > hi;
-          return `<td class="${off ? 'off' : ''}">${name(T.mod(t, 12))}${T.octave(t)}${off ? (t < lo ? ' (zu tief)' : ' (zu hoch)') : ''}</td>`;
-        }).join('') + '</tr>').join('') + '</tbody></table>';
+        + st.picks.map(p => {
+          // Töne in der Oktave, in der sie auf dem sichtbaren Hals liegen.
+          const w = twin(p, page()), m = midiAt(p) + (w ? w.shift : 0);
+          return `<tr data-from="${pickKey(p)}"><th>${name(T.mod(m, 12))}${T.octave(m)}</th>` + kinds.map(h => {
+            const t = T.harmonize(m, h.id, st.dir, key.root, key.type), off = !targetSpots(t, page()).length;
+            return `<td class="${off ? 'off' : ''}">${name(T.mod(t, 12))}${T.octave(t)}${off ? (t < m ? ' (zu tief)' : ' (zu hoch)') : ''}</td>`;
+          }).join('') + '</tr>';
+        }).join('') + '</tbody></table>';
     }
     setPanel(o);
   }
+  // ---------- Chord-Finder ----------
+  const degreeColor = d => d === 0 ? '#ff6f59' : d === 3 || d === 4 ? '#ffb000' : d >= 6 && d <= 8 ? '#4fa8ff' : '#b794f6';
+  const chordName = c => nameFor(T.usesFlats(c.root, T.chordType(c.type).minor ? 'minor' : 'major'))(c.root) + c.type;
+  const gripKey = g => g.frets.map(f => f === null ? 'x' : f).join('-');
+  // None und Quarte über der Oktave heißen im Akkord 9, nicht 2.
+  const chordDegree = (d, type) => d === 2 && /9/.test(type) ? '9' : DEGREE[d];
+
+  function gripMarks(grip, c) {
+    const map = new Map();
+    grip.frets.forEach((f, s) => {
+      if (f === null) return;
+      const d = T.mod(tun('guitar')[s] + f - c.root, 12);
+      const m = addMark(map, s, f, degreeColor(d), chordDegree(d, c.type));
+      if (d === 0) m.root = '#ff6f59';
+    });
+    return map;
+  }
+  // Kleines Griffbild wie im Songbook, tiefste Saite links.
+  function gripPicture(grip, c) {
+    const n = grip.frets.length, w = 17, h = 21, x = s => 26 + s * w, right = x(n - 1);
+    const used = grip.frets.filter(f => f), top = Math.max(...used, 0) <= 4 ? 1 : Math.min(...used);
+    const y = f => 22 + (f - top + 0.5) * h;
+    let o = `<svg viewBox="0 0 ${right + 14} 112" width="${right + 14}" height="112" aria-hidden="true">`;
+    for (let k = 0; k <= 4; k++) o += `<path d="M${x(0)} ${22 + k * h}H${right}" stroke="#1d1912" stroke-width="${k === 0 && top === 1 ? 4 : 1}"/>`;
+    for (let s = 0; s < n; s++) o += `<path d="M${x(s)} 22V${22 + 4 * h}" stroke="#1d1912"/>`;
+    if (top > 1) o += `<text x="9" y="${y(top)}" font-size="13" font-weight="700">${top}</text>`;
+    if (grip.barre) o += `<path d="M${x(grip.barre.from)} ${y(grip.barre.fret)}H${x(grip.barre.to)}" stroke="#1d1912" stroke-width="8" stroke-linecap="round"/>`;
+    grip.frets.forEach((f, s) => {
+      if (f === null) o += `<text x="${x(s)}" y="10" font-size="14">×</text>`;
+      else {
+        const fill = degreeColor(T.mod(tun('guitar')[s] + f - c.root, 12));
+        o += f === 0 ? `<circle cx="${x(s)}" cy="10" r="5" fill="${fill}" stroke="#1d1912"/>`
+          : `<circle cx="${x(s)}" cy="${y(f)}" r="7" fill="${fill}" stroke="#1d1912"/>`;
+      }
+    });
+    return o + '</svg>';
+  }
+  // Akkorde, die zu den markierten Noten passen: der erkannte Akkord und die Dreiklänge der Tonart.
+  function fittingChords() {
+    if (!st.picks.length) return null;
+    const key = currentKey(), list = T.keyChords(key.root, key.type), c = T.findChord(picksMidi());
+    if (c && !list.some(x => x.root === c.root && x.type === c.suffix)) list.unshift({ root: c.root, type: c.suffix });
+    return { title: scaleTitle(key), list };
+  }
+  function drawChords() {
+    const c = st.chord, type = T.chordType(c.type);
+    const name = nameFor(T.usesFlats(c.root, type.minor ? 'minor' : 'major'));
+    const grips = T.voicings(tun('guitar'), c.root, c.type, st.frets.guitar);
+    const grip = grips.find(g => gripKey(g) === c.grip) || grips.find(g => g.best) || { frets: tun('guitar').map(() => null) };
+    showNeck({ map: gripMarks(grip, c), links: [] }, name, pc => chordDegree(T.mod(pc - c.root, 12), c.type), grip);
+    $('pickedText').innerHTML = `<b>${esc(chordName(c))}</b> &nbsp; Töne: <b>${type.steps.map(s => name(T.mod(c.root + s, 12))).join(' ')}</b>`;
+    const fit = fittingChords(), isOn = x => x.root === c.root && x.type === c.type;
+    let o = `<div class="tools"><div class="seg roots">${[...Array(12).keys()].map(pc => `<button data-root="${pc}" class="${pc === c.root ? 'on' : ''}">${T.noteName(pc, T.usesFlats(pc, type.minor ? 'minor' : 'major'), st.german)}</button>`).join('')}</div></div>
+      <div class="kinds types">${T.CHORD_TYPES.map(t => `<button data-type="${t.id}" class="${t.id === c.type ? 'on' : ''}">${t.name}</button>`).join('')}</div>`;
+    if (fit) o += `<div class="kinds types fit"><span>Passt zu deinen Noten (${esc(fit.title)}):</span>${fit.list.map(x => `<button data-root="${x.root}" data-type="${x.type}" class="${isOn(x) ? 'on' : ''}">${esc(chordName(x))}</button>`).join('')}</div>`;
+    o += grips.length ? '<div class="grips">' + grips.map(g => `<button data-grip="${gripKey(g)}" class="grip" aria-pressed="${g === grip}" aria-label="Griff ${gripKey(g)}">${gripPicture(g, c)}</button>`).join('') + '</div>'
+      : '<p class="empty">In dieser Stimmung gibt es dafür keinen gut greifbaren Griff. Probier einen anderen Akkordtyp oder eine andere Stimmung.</p>';
+    setPanel(o);
+  }
+
   function setPanel(html) {
     const p = $('panel'), y = p.scrollTop;
     p.innerHTML = html; p.scrollTop = y;
@@ -346,12 +467,13 @@
       const first = active.length ? active[0].g.shown : null;
       const name = nameFor(first ? T.usesFlats(first.root, first.type) : false);
       // Intervalle beziehen sich auf die erste eingeblendete Scale.
-      drawNeck(scaleMarks(active), [], name, pc => first && DEGREE[T.mod(pc - first.root, 12)]);
+      showNeck({ map: scaleMarks(active, page()), links: [] }, name, pc => first && DEGREE[T.mod(pc - first.root, 12)]);
       drawPicked(name);
       drawScalePanel(groups, active);
-    } else {
-      const key = currentKey(), name = nameFor(T.usesFlats(key.root, key.type)), h = harmonyMarks(key);
-      drawNeck(h.map, h.links, name, (pc, m, picked) => !picked && m && m.labels.slice(0, 2).join('/') + (m.labels.length > 2 ? '+' : ''));
+    } else if (st.mode === 'chord') drawChords();
+    else {
+      const key = currentKey(), name = nameFor(T.usesFlats(key.root, key.type));
+      showNeck(harmonyMarks(key, page()), name, (pc, m, picked) => !picked && m && m.labels.slice(0, 2).join('/') + (m.labels.length > 2 ? '+' : ''));
       drawPicked(name);
       drawHarmonyPanel(key, name);
     }
@@ -364,35 +486,46 @@
     if (d.mode) change(() => { st.mode = d.mode; });
     if (d.input) change(() => { st.capture = d.input === 'midi'; });
     if (d.labels) change(() => { st.labels = d.labels; });
-    if (d.inst && d.inst !== st.inst) change(() => { const m = picksMidi(); st.inst = d.inst; replacePicks(m); });
+    if (d.view) change(() => { st.view = d.view; });
   });
-  $('count').addEventListener('change', e => change(() => {
-    const m = picksMidi(), n = +e.target.value;
-    st.counts[st.inst] = n; st.tuning[st.inst] = T.STANDARD[st.inst][n].slice(); replacePicks(m);
-  }));
-  $('tuning').addEventListener('change', e => {
-    if (e.target.value !== 'own') change(() => { st.tuning[st.inst] = T.tunings(st.inst, tun().length)[+e.target.value].notes.slice(); });
+  $('necks').addEventListener('change', e => {
+    const i = e.target.closest('.neck').dataset.inst, what = e.target.dataset.set, v = e.target.value;
+    if (what === 'count') change(() => {
+      const old = st.picks.map(p => ({ p, midi: midiAt(p) }));
+      st.counts[i] = +v; st.tuning[i] = T.STANDARD[i][+v].slice();
+      st.picks = [];
+      old.forEach(o => { if (o.p.i === i) addPick(o.midi, i); else st.picks.push(o.p); });
+    });
+    if (what === 'tuning' && v !== 'own') change(() => { st.tuning[i] = T.tunings(i, tun(i).length)[+v].notes.slice(); });
+    if (what === 'frets') change(() => { st.frets[i] = +v; st.picks = st.picks.filter(p => p.i !== i || p.f <= +v); });
   });
   $('german').addEventListener('change', e => change(() => { st.german = e.target.checked; }));
-  $('frets').addEventListener('change', e => change(() => { st.frets = +e.target.value; st.picks = st.picks.filter(p => p.f <= st.frets); }));
   $('undo').addEventListener('click', () => change(() => { st.picks.pop(); }));
   $('clear').addEventListener('click', () => change(() => { st.picks = []; st.active = null; }));
 
-  $('neck').addEventListener('click', e => {
+  $('necks').addEventListener('click', e => {
     const peg = e.target.closest('[data-tune]'), hit = e.target.closest('.hit');
+    if (!peg && !hit) return;
+    const i = e.target.closest('.neck').dataset.inst;
     if (peg) change(() => {
-      const s = +peg.dataset.tune, v = tun()[s] + +peg.dataset.d;
-      if (v >= 12 && v <= 84) tun()[s] = v;
+      const s = +peg.dataset.tune, v = tun(i)[s] + +peg.dataset.d;
+      if (v >= 12 && v <= 84) tun(i)[s] = v;
     });
-    else if (hit) change(() => {
-      const p = { s: +hit.dataset.s, f: +hit.dataset.f }, i = st.picks.findIndex(q => same(p, q));
-      if (i >= 0) st.picks.splice(i, 1); else st.picks.push(p);
+    else change(() => {
+      const p = { i, s: +hit.dataset.s, f: +hit.dataset.f };
+      const isHit = q => same(p, q) || pickKey(q) === hit.dataset.twin;
+      // Klick auf eine Note vom anderen Instrument nimmt sie dort weg.
+      if (st.picks.some(isHit)) st.picks = st.picks.filter(q => !isHit(q)); else st.picks.push(p);
     });
   });
 
   $('panel').addEventListener('click', e => {
     const b = e.target.closest('button'), d = b ? b.dataset : {}, card = e.target.closest('.scale');
-    if (d.common) change(() => { st.commonOnly = d.common === '1'; });
+    if (d.grip) change(() => { st.chord.grip = d.grip; });
+    else if (d.root !== undefined || d.type !== undefined) change(() => {
+      st.chord = { root: d.root === undefined ? st.chord.root : +d.root, type: d.type === undefined ? st.chord.type : d.type, grip: null };
+    });
+    else if (d.common) change(() => { st.commonOnly = d.common === '1'; });
     else if (d.dir) change(() => { st.dir = +d.dir; });
     else if (d.whole) change(() => { st.whole = d.whole === '1'; });
     else if (d.kind) change(() => { st.kinds = st.kinds.includes(d.kind) ? st.kinds.filter(k => k !== d.kind) : st.kinds.concat(d.kind); });
@@ -421,9 +554,8 @@
   function midi(notes) {
     const fresh = notes.filter(n => !held.includes(n));
     held = notes;
-    if (st.capture && fresh.length) change(() => fresh.forEach(n => {
-      const p = placeAnyOctave(n);
-      if (p && !st.picks.some(q => midiAt(q) === midiAt(p))) st.picks.push(p);
+    if (st.capture && st.mode !== 'chord' && fresh.length) change(() => fresh.forEach(n => {
+      if (!picksMidi().includes(n)) addPick(n, st.view);
     }));
     else drawLive();
   }
@@ -433,8 +565,11 @@
   function showLinks(from) {
     document.querySelectorAll('.link').forEach(l => l.classList.toggle('show', l.dataset.from === from));
   }
-  $('neck').addEventListener('mouseover', e => { const h = e.target.closest('.hit'); showLinks(h ? markKey(h.dataset.s, h.dataset.f) : ''); });
-  $('neck').addEventListener('mouseleave', () => showLinks(''));
+  $('necks').addEventListener('mouseover', e => {
+    const h = e.target.closest('.hit');
+    showLinks(h ? h.dataset.twin || pickKey({ i: h.closest('.neck').dataset.inst, s: h.dataset.s, f: h.dataset.f }) : '');
+  });
+  $('necks').addEventListener('mouseleave', () => showLinks(''));
   $('panel').addEventListener('mouseover', e => { const r = e.target.closest('tr[data-from]'); showLinks(r ? r.dataset.from : ''); });
 
   if (host) {
