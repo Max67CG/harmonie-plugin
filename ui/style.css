@@ -1,6 +1,7 @@
+/* Schwarzes Amp-Panel oben, lackierter Korpus in der Mitte, dreilagiges Schlagbrett unten. */
 :root {
-  --shell: #cfcdc6; --plate: #dedcd5; --line: #a9a69c; --ink: #1f1e1b; --soft: #55524a;
-  --dark: #26241f; --press: #f3f1ea;
+  --shell: #93c1b1; --plate: #fbf5e4; --line: #b9ab88; --ink: #1d1912; --soft: #5b5340;
+  --dark: #1a1713; --press: #fffdf4; --guard: #efe5cb;
   font-family: Bahnschrift, "Segoe UI", sans-serif; font-size: 14px; color: var(--ink);
 }
 * { box-sizing: border-box; margin: 0; }
@@ -10,17 +11,22 @@ button, select, input { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
-.bar label { display: flex; align-items: center; gap: 6px; color: var(--soft); white-space: nowrap; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 16px; background: linear-gradient(#24211c, #100e0b); color: var(--guard); border-bottom: 3px solid #b9bcbd; }
+.bar label { display: flex; align-items: center; gap: 6px; color: var(--guard); white-space: nowrap; }
 .bar .grow { margin-right: auto; }
-select { background: var(--plate); color: var(--ink); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; max-width: 150px; }
+select { background: var(--plate); color: var(--ink); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; max-width: 136px; }
 .check input { accent-color: var(--dark); width: 15px; height: 15px; }
 .tabs, .seg { display: flex; }
 .tabs button, .seg button { background: var(--plate); border: 1px solid var(--line); padding: 5px 10px; }
 .tabs button + button, .seg button + button { border-left: 0; }
 .tabs button:first-child, .seg button:first-child { border-radius: 3px 0 0 3px; }
 .tabs button:last-child, .seg button:last-child { border-radius: 0 3px 3px 0; }
-.tabs button { font-size: 16px; padding: 6px 16px; }
+.tabs button { font-size: 16px; padding: 6px 11px; }
+.tabs button::before { content: ""; display: inline-block; width: 11px; height: 11px; margin-right: 8px; border-radius: 50%; background: #4a1511; box-shadow: 0 0 0 1.5px #b9bcbd; }
+.tabs .on::before { background: radial-gradient(circle at 40% 35%, #ffb09a, #e8301c 60%); }
+.bar .tabs button, .bar .seg button, .bar select { background: #2c2822; color: var(--guard); border-color: #6b6555; }
+.bar .on { background: var(--guard) !important; color: var(--ink) !important; border-color: var(--guard) !important; }
+.bar :focus-visible { outline-color: #fff; }
 .on { background: var(--dark) !important; color: var(--press); border-color: var(--dark) !important; }
 
 main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -37,6 +43,7 @@ main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .link.show { visibility: visible; }
 tr[data-from]:hover { background: var(--press); }
 
+.guard { flex: 1; min-height: 0; display: flex; flex-direction: column; margin: 6px 12px 12px; background: var(--guard); border: 2px solid var(--guard); outline: 2px solid var(--dark); outline-offset: 0; box-shadow: 0 0 0 5px #fffdf4, 0 0 0 6px rgba(29, 25, 18, .5); border-radius: 14px; overflow: hidden; }
 .picked { display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--line); min-height: 46px; }
 .picked > div { flex: 1; font-size: 16px; }
 .picked b { font-weight: 700; }
@@ -72,4 +79,4 @@ th, td { text-align: left; padding: 5px 22px 5px 0; border-bottom: 1px solid var
 thead th { color: var(--soft); font-size: 13px; }
 thead i { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--c); border: 1px solid var(--dark); margin-right: 6px; }
 tbody th { font-weight: 700; }
-td.off { color: #77736a; }
+td.off { color: #6d6449; }

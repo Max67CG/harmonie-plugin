@@ -146,7 +146,7 @@
   }
 
   // ---------- Griffbrett zeichnen ----------
-  const NUT = 330, END = 1580, TOP = 26;
+  const NUT = 360, END = 1580, TOP = 50;
   let geo = null;
   function geometry() {
     const n = tun().length, gap = n > 6 ? 38 : n > 4 ? 44 : 54;
@@ -177,46 +177,54 @@
 
   function drawNeck(marks, links, name, degreeOf) {
     const g = geo = geometry();
-    const bottom = TOP + g.h, mid = TOP + g.h / 2, H = bottom + 62;
+    const bottom = TOP + g.h, mid = TOP + g.h / 2, H = bottom + 40;
     const svg = $('neck');
     svg.setAttribute('viewBox', `0 0 1590 ${H}`);
-    const step = Math.min(30, 112 / (g.n - 1)), pegW = Math.min(18, step - 2);
-    const post = s => NUT - 62 - s * step;
-    const headL = post(g.n - 1) - 26;
-    let o = '';
+    // Mechaniken in einer Reihe auf der Seite der tiefen Saite, die Reihe steigt zur Spitze leicht an.
+    const step = Math.min(38, 150 / (g.n - 1)), r = Math.min(9, step * 0.38);
+    const post = s => NUT - 72 - s * step;
+    const postY = s => bottom - g.gap * 0.55 - s * step * 0.64;
+    const hx = post(g.n - 1), hy = postY(g.n - 1), lx = post(0), ly = postY(0);
+    let o = `<defs>
+      <linearGradient id="maple" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f0cb8c"/><stop offset=".6" stop-color="#e3b36b"/><stop offset="1" stop-color="#c98f45"/></linearGradient>
+      <linearGradient id="chrome" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#b9bcbd"/><stop offset=".55" stop-color="#7f8486"/><stop offset="1" stop-color="#e4e6e6"/></linearGradient>
+      <linearGradient id="wood" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c1911"/><stop offset=".5" stop-color="#3b2318"/><stop offset="1" stop-color="#28160e"/></linearGradient></defs>`;
 
-    // Kopfplatte: Mechaniken sitzen auf der Seite der tiefen Saite
-    o += `<path d="M${NUT} ${TOP}C${NUT - 40} ${TOP} ${NUT - 50} ${TOP - 12} ${NUT - 84} ${TOP - 14}L${headL + 20} ${TOP - 18}
-      C${headL - 14} ${TOP - 16} ${headL - 16} ${TOP + 26} ${headL} ${TOP + g.gap * 1.3}
-      C${headL + 8} ${bottom - 10} ${headL + 30} ${bottom + 14} ${headL + 60} ${bottom + 14}L${NUT - 56} ${bottom + 14}
-      C${NUT - 36} ${bottom + 14} ${NUT - 24} ${bottom} ${NUT} ${bottom}Z" fill="#8a3b22" stroke="#4c1e10" stroke-width="2"/>`;
+    // Mechanikflügel hinter der Kopfplatte
     for (let s = 0; s < g.n; s++) {
-      const px = post(s);
-      o += `<path d="M${px} ${g.y(s)}V${bottom + 22}" stroke="#5d2413" stroke-width="5"/>
-        <rect x="${px - pegW / 2}" y="${bottom + 14}" width="${pegW}" height="24" rx="7" fill="#d9d7d0" stroke="#77746b"/>`;
+      const px = post(s), py = postY(s) + 24;
+      o += `<path d="M${px} ${py}v20" stroke="#8a8f90" stroke-width="5"/>
+        <rect x="${px - r * 1.15}" y="${py + 14}" width="${r * 2.3}" height="21" rx="${r * 0.8}" fill="url(#chrome)" stroke="#5f6465"/>`;
     }
+    o += `<path d="M${NUT} ${TOP}C${NUT - 22} ${TOP} ${NUT - 30} ${TOP - 6} ${NUT - 38} ${TOP - 22}
+      C${NUT - 46} ${TOP - 42} ${NUT - 80} ${TOP - 40} ${NUT - 84} ${TOP - 12}
+      C${NUT - 87} ${TOP + 10} ${hx + 92} ${hy - 84} ${hx + 36} ${hy - 50}
+      C${hx + 14} ${hy - 66} ${hx - 36} ${hy - 58} ${hx - 36} ${hy - 14}
+      C${hx - 36} ${hy + 16} ${hx - 22} ${hy + 27} ${hx} ${hy + 27}L${lx} ${ly + 27}
+      C${lx + 24} ${ly + 29} ${NUT - 26} ${bottom} ${NUT} ${bottom}Z" fill="url(#maple)" stroke="#7d5524" stroke-width="2"/>`;
     // Griffbrett
-    o += `<rect x="${NUT}" y="${TOP}" width="${END - NUT}" height="${g.h}" fill="#1b1917"/>`;
+    o += `<rect x="${NUT}" y="${TOP}" width="${END - NUT}" height="${g.h}" fill="url(#wood)"/>
+      <path d="M${NUT} ${TOP - 2}H${END}M${NUT} ${bottom + 2}H${END}" stroke="#d9a75c" stroke-width="5"/>`;
     [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].filter(f => f <= st.frets).forEach(f => {
       const ys = f % 12 === 0 ? [mid - g.gap, mid + g.gap] : [mid];
-      ys.forEach(cy => { o += `<circle cx="${g.cx(f)}" cy="${cy}" r="7" fill="#57534a"/>`; });
+      ys.forEach(cy => { o += `<circle cx="${g.cx(f)}" cy="${cy}" r="7.5" fill="#b39c74"/>`; });
     });
-    for (let f = 1; f <= st.frets; f++) o += `<rect x="${g.x[f] - 2}" y="${TOP}" width="4" height="${g.h}" fill="#b9b6ac"/>`;
+    for (let f = 1; f <= st.frets; f++) o += `<rect x="${g.x[f] - 2}" y="${TOP}" width="4" height="${g.h}" fill="#c3c4c0"/>`;
     o += `<rect x="${NUT - 5}" y="${TOP - 1}" width="8" height="${g.h + 2}" rx="1" fill="#f1ead6"/>`;
     for (let s = 0; s < g.n; s++) {
       const w = (st.inst === 'bass' ? 5.2 : 3.6) - s * (st.inst === 'bass' ? 0.8 : 0.45);
-      o += `<path d="M${post(s)} ${g.y(s)}H${END}" stroke="#8f8b80" stroke-width="${Math.max(1.1, w)}"/>
-        <circle cx="${post(s)}" cy="${g.y(s)}" r="7.5" fill="#e6e4dd" stroke="#77746b" stroke-width="1.5"/>`;
+      o += `<path d="M${post(s)} ${postY(s)}L${NUT - 44} ${g.y(s)}H${END}" fill="none" stroke="#a9a79f" stroke-width="${Math.max(1.1, w)}"/>
+        <circle cx="${post(s)}" cy="${postY(s)}" r="${r}" fill="url(#chrome)" stroke="#5f6465" stroke-width="1.5"/><circle cx="${post(s)}" cy="${postY(s)}" r="${r * 0.4}" fill="#6d7273"/>`;
     }
     for (let f = 1; f <= st.frets; f++) {
       const key = [3, 5, 7, 9, 12, 15, 17, 19, 21, 24].includes(f);
-      o += `<text x="${g.cx(f)}" y="${bottom + 17}" font-size="${key ? 16 : 14}" font-weight="${key ? 700 : 400}" fill="${key ? '#1f1e1b' : '#55524a'}">${f}</text>`;
+      o += `<text x="${g.cx(f)}" y="${bottom + 20}" font-size="${key ? 17 : 14}" font-weight="${key ? 700 : 400}" fill="${key ? '#10201b' : '#2f4a41'}">${f}</text>`;
     }
     // Stimmung pro Saite
     for (let s = 0; s < g.n; s++) {
       const y = g.y(s), m = tun()[s], label = name(T.mod(m, 12));
       const btn = (x, d, sign, what) => `<g class="peg" data-tune="${s}" data-d="${d}" role="button" aria-label="${label}-Saite ${what}"><title>${what}</title>
-        <rect x="${x}" y="${y - 13}" width="26" height="26" rx="3" fill="#dedcd5" stroke="#a9a69c"/><text x="${x + 13}" y="${y + 1}" font-size="19" fill="#1f1e1b">${sign}</text></g>`;
+        <rect x="${x}" y="${y - 13}" width="26" height="26" rx="3" fill="#f4ecd6" stroke="#3b5a50"/><text x="${x + 13}" y="${y + 1}" font-size="19" fill="#1f1e1b">${sign}</text></g>`;
       o += btn(4, -1, '−', 'Halbton tiefer') + btn(74, 1, '+', 'Halbton höher');
       o += `<text x="52" y="${y + 1}" font-size="18" font-weight="700" fill="#1f1e1b">${label}<tspan font-size="12" font-weight="400" dy="4">${T.octave(m)}</tspan></text>`;
     }
