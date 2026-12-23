@@ -5,6 +5,7 @@
 
 #include "public.sdk/source/vst/vstsinglecomponenteffect.h"
 
+#include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/vst/ivstevents.h"
 #include "public.sdk/source/main/pluginfactory.h"
 #include "view.h"
