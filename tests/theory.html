@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><title>Test Musiklogik</title></head><body>
+<pre id="out"></pre>
+<script src="../ui/theory.js"></script>
+<script>
+const T = Theory, lines = []; let bad = 0;
+function eq(name, got, want) {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  if (!ok) bad++;
+  lines.push((ok ? 'ok    ' : 'FEHLER ') + name + (ok ? '' : ' bekam ' + JSON.stringify(got) + ' erwartet ' + JSON.stringify(want)));
+}
+const has = (g, key) => g.some(x => x.names.some(n => n.key === key));
+const C = 0, D = 2, E = 4, F = 5, Fs = 6, G = 7, A = 9, B = 11;
+
+// Skalen, von Hand nachgerechnet
+let g = T.findScales([A, C, E], { lowest: A });
+eq('A C E: A-Moll zuerst', g[0].names[0].key, '9:minor');
+eq('A C E: C-Dur steckt im selben Eintrag', g[0].names.some(n => n.key === '0:major'), true);
+eq('A C E: A-Dorisch passt', has(g, '9:dorian'), true);
+eq('A C E: A-Dur passt nicht', has(g, '9:major'), false);
+g = T.findScales([C, D, E, F, G, A, B], { commonOnly: true });
+eq('Weisse Tasten: genau ein Tonvorrat', g.length, 1);
+eq('Weisse Tasten: alle 7 Kirchentonarten', g[0].names.length, 7);
+eq('Zwei Noten E G finden E-Moll-Pentatonik', has(T.findScales([E, G], {}), '4:minpent'), true);
+eq('Grundtonfilter', T.findScales([E, G], { rootPc: 4 }).every(x => x.names.every(n => n.root === 4)), true);
+eq('Treffer enthalten wirklich alle Noten', T.findScales([E, G, Fs], {}).every(x => (T.maskOf([E, G, Fs]) & ~x.mask) === 0), true);
+g = T.findScales([0, 1, 2, 3], {});
+eq('Chromatisch: keine passt ganz', g.every(x => x.missing === 1), true);
+eq('Skalen haben eindeutige aufsteigende Toene', T.SCALES.every(s => s.steps.every((v, i) => i === 0 ? v === 0 : v > s.steps[i - 1] && v < 12)), true);
+
+// Harmonien
+eq('C-Dur: Terz ueber C = E', T.harmonize(60, 'third', 1, 0, 'major'), 64);
+eq('C-Dur: Terz ueber D = F', T.harmonize(62, 'third', 1, 0, 'major'), 65);
+eq('C-Dur: Terz unter C = A', T.harmonize(60, 'third', -1, 0, 'major'), 57);
+eq('C-Dur: Quinte ueber B = F', T.harmonize(71, 'fifth', 1, 0, 'major'), 77);
+eq('A-Moll: Sexte ueber A = F', T.harmonize(57, 'sixth', 1, 9, 'minor'), 65);
+eq('Oktave darunter', T.harmonize(60, 'octave', -1, 0, 'major'), 48);
+eq('C-Dur: Dezime ueber C', T.harmonize(36, 'tenth', 1, 0, 'major'), 52);
+eq('C-Dur: Quarte ueber F = B', T.harmonize(53, 'fourth', 1, 0, 'major'), 59);
+eq('Fremder Ton C# in C-Dur: Terz landet auf F', T.harmonize(61, 'third', 1, 0, 'major'), 65);
+
+// Akkorde
+const ch = m => { const c = T.findChord(m); return c && T.noteName(c.root) + c.suffix + (c.bass !== c.root ? '/' + T.noteName(c.bass) : ''); };
+eq('Am', ch([45, 52, 57, 60, 64]), 'Am');
+eq('C/E', ch([40, 48, 55]), 'C/E');
+eq('G7', ch([43, 47, 50, 53]), 'G7');
+eq('E5', ch([40, 47, 52]), 'E5');
+eq('Fmaj7', ch([41, 45, 48, 52]), 'Fmaj7');
+
+// Namen
+eq('Deutsch H', T.noteName(11, false, true), 'H');
+eq('Deutsch B', T.noteName(10, true, true), 'B');
+eq('C-Moll mit b', T.usesFlats(0, 'minor'), true);
+eq('E-Moll mit #', T.usesFlats(4, 'minor'), false);
+eq('G-Dorisch mit b', T.usesFlats(7, 'dorian'), true);
+eq('Tiefe E-Saite Bass wie in Live', T.octave(28), 0);
+eq('Standard je Saitenzahl', Object.values(T.STANDARD).every(i => Object.entries(i).every(([n, a]) => a.length === +n)), true);
+
+document.getElementById('out').textContent = lines.join('\n') + '\n\n' + (bad ? bad + ' FEHLER' : 'Alle ' + lines.length + ' Tests bestanden');
+</script></body></html>
